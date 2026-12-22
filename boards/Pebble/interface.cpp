@@ -150,7 +150,10 @@ void InputHandler() {
     bool esc = !(pins & (1 << IO_EXP_ESC));
     bool anyPressed = up || down || left || right || sel || esc;
 
-    if (!expanderInterrupt && !LongPress && (millis() - tm < 250)) { return; }
+    if (!expanderInterrupt && !LongPress &&
+        (millis() - tm < BRUCE_INPUT_EXPANDER_POLL_INTERVAL_MS)) {
+        return;
+    }
 
     if (anyPressed) {
         tm = millis();

@@ -33,6 +33,7 @@ struct DeviceTouch {
     uint16_t raw_width = 0;
     uint16_t raw_height = 0;
     bool gt911_int_sync = false;
+    bool reset_after_read = false;
     // Drives the touch controller's RST line on boards where it isn't a raw
     // ESP32 GPIO (e.g. behind an IO expander like M5IOE1) -- called with
     // HIGH/LOW instead of the pin_rst GPIO writes hal_touch_init would

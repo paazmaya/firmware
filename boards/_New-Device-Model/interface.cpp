@@ -414,12 +414,12 @@ void InputHandler(void) {
 
     // (C) Touch. Reading a touch panel over I2C/SPI is slow compared to a digitalRead,
     // so rate-limit it to ~5Hz; LongPress bypasses the limit so drag/hold stays smooth.
-    // hal_touch_apply() publishes the point to touchPoint/touchHeatMap() and wakes the
+    // hal_touch_apply() publishes the point to touchPoint and wakes the
     // screen, swallowing the press that did the waking (the same convention every other
     // input source follows); it returns false when there is nothing more to do.
     //
     // static unsigned long tm = 0;
-    // if (millis() - tm > 200 || LongPress) {
+    // if (millis() - tm > BRUCE_INPUT_POLL_INTERVAL_MS || LongPress) {
     //     BruceTouchPoint t;
     //     if (hal_touch_read(touchCfg(), t)) {
     //         tm = millis();

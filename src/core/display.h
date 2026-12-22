@@ -255,7 +255,7 @@ void drawMfkey32Icon(int x, int y);
 
 void drawMfkey64Icon(int x, int y);
 
-void TouchFooter(uint16_t color = bruceConfig.priColor);
+void TouchFooter(uint16_t color = bruceConfig.priColor, int pressedIndex = -1);
 
 void MegaFooter(uint16_t color = bruceConfig.priColor);
 

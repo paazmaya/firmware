@@ -232,6 +232,13 @@ struct box_t {
             tft.drawString(String(key), x + w / 2 - FM * LW / 2, y + h / 2 - FM * LH / 2);
         }
     }
+    void drawPressed(void) {
+        const uint16_t pressedColor = blendColors(bruceConfig.bgColor, color, 110);
+        tft.fillRect(x, y, w, h, pressedColor);
+        tft.drawRect(x, y, w, h, color);
+        tft.setTextColor(bruceConfig.bgColor, pressedColor);
+        tft.drawString(String(key), x + w / 2 - FM * LW / 2, y + h / 2 - FM * LH / 2);
+    }
     bool contain(int x, int y) {
         return this->x <= x && x < (this->x + this->w) && this->y <= y && y < (this->y + this->h);
     }
@@ -593,6 +600,9 @@ String generalKeyboard(
     uint8_t longNextPress = 0;
     uint8_t longPrevPress = 0;
     unsigned long LongPressTmp = millis();
+#if defined(HAS_TOUCH)
+    bool touchAccepted = false;
+#endif
 
     // main loop
     while (1) {
@@ -861,7 +871,7 @@ String generalKeyboard(
             cursor_x = BORDER_OFFSET_FROM_SCREEN_EDGE + current_text.length() * LW * FM;
         }
         // Prioritize Serial Input for navigation
-        if (SerialCmdPress) { // only for Remote Control, if no type of input was detected on device
+        if (inputSerialPending()) { // only for Remote Control, if no type of input was detected on device
             if (check(SelPress)) {
                 selection_made = true;
             }
@@ -895,63 +905,93 @@ String generalKeyboard(
             last_input_time = millis() + 100;
         }
 
-        if (millis() - last_input_time > 250) { // INPUT DEBOUCING
+#if defined(HAS_TOUCH)
+        BruceInputTouchEvent touchEvent;
+        const bool hasTouchEvent = inputConsumeTouch(touchEvent);
+        const bool touchReleased = hasTouchEvent && touchEvent.phase == BruceTouchPhase::Release;
+        if (hasTouchEvent && touchEvent.phase == BruceTouchPhase::Press) touchAccepted = true;
+        if (hasTouchEvent && touchEvent.phase == BruceTouchPhase::Move && !touchAccepted) continue;
+        if (touchReleased && !touchAccepted) {
+            check(PrevPress);
+            check(NextPress);
+            check(UpPress);
+            check(DownPress);
+            check(SelPress);
+            check(EscPress);
+            continue;
+        }
+        if (hasTouchEvent && !touchReleased) {
+            for (auto &box : box_list) {
+                if (box.contain(touchEvent.x, touchEvent.y)) {
+                    box.drawPressed();
+                    break;
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_FEEDBACK_YIELD_MS));
+            continue;
+        }
+        if (touchReleased) touchAccepted = false;
+#else
+        const bool touchReleased = false;
+#endif
+
+        if (touchReleased || millis() - last_input_time > 250) { // INPUT DEBOUCING
             // waits at least 250ms before accepting another input, to prevent rapid involuntary repeats
 
 #if defined(HAS_TOUCH) // CYD, Core2, CoreS3
-            if (touchPoint.pressed) {
+            if (touchReleased) {
                 // If using touchscreen and buttons_strings, reset the navigation states to avoid inconsistent
                 // behavior, and reset the navigation coords to the OK button.
-                SelPress = false;
-                EscPress = false;
-                NextPress = false;
-                PrevPress = false;
-                UpPress = false;
-                DownPress = false;
+                check(SelPress);
+                check(EscPress);
+                check(NextPress);
+                check(PrevPress);
+                check(UpPress);
+                check(DownPress);
                 x = 0;
                 y = -1;
 
                 bool touchHandled = false;
                 if (password_toggle &&
-                    box_list[buttons_start_index + password_button].contain(touchPoint.x, touchPoint.y)) {
+                    box_list[buttons_start_index + password_button].contain(touchEvent.x, touchEvent.y)) {
                     show_password = !show_password;
                     touchHandled = true;
                 }
 
-                if (box_list[buttons_start_index].contain(touchPoint.x, touchPoint.y)) { // OK btn
+                if (box_list[buttons_start_index].contain(touchEvent.x, touchEvent.y)) { // OK btn
                     break;
                 }
-                if (box_list[buttons_start_index + 1].contain(touchPoint.x, touchPoint.y)) { // CAPS btn
+                if (box_list[buttons_start_index + 1].contain(touchEvent.x, touchEvent.y)) { // CAPS btn
                     caps = !caps;
                     tft.fillRect(
                         0, keyboard_start_y, tftWidth, tftHeight - keyboard_start_y, bruceConfig.bgColor
                     );
                     touchHandled = true;
                 }
-                if (box_list[buttons_start_index + 2].contain(touchPoint.x, touchPoint.y)) { // DEL btn
+                if (box_list[buttons_start_index + 2].contain(touchEvent.x, touchEvent.y)) { // DEL btn
                     if (current_text.length() > 0) {
                         handleDelete(current_text, cursor_x, cursor_y);
                         touchHandled = true;
                     }
                 }
-                if (box_list[buttons_start_index + 3].contain(touchPoint.x, touchPoint.y)) { // SPACE btn
+                if (box_list[buttons_start_index + 3].contain(touchEvent.x, touchEvent.y)) { // SPACE btn
                     if (current_text.length() < max_size) {
                         handleSpaceAdd(current_text, max_size);
                         touchHandled = true;
                     }
                 }
-                if (box_list[buttons_start_index + 4].contain(touchPoint.x, touchPoint.y)) { // BACK btn
+                if (box_list[buttons_start_index + 4].contain(touchEvent.x, touchEvent.y)) { // BACK btn
                     current_text = "\x1B"; // ASCII ESC CHARACTER
                     break;
                 }
 #if HAS_1_BUTTON
-                if (box_list[buttons_start_index + 5].contain(touchPoint.x, touchPoint.y)) { // DIRECTION btn
+                if (box_list[buttons_start_index + 5].contain(touchEvent.x, touchEvent.y)) { // DIRECTION btn
                     direction = !direction;
                     touchHandled = true;
                 }
 #endif
                 for (k = 0; k < keyboard_boxes; k++) {
-                    if (box_list[k].contain(touchPoint.x, touchPoint.y)) {
+                    if (box_list[k].contain(touchEvent.x, touchEvent.y)) {
                         if (caps)
                             handleCharacterAdd(
                                 current_text,
@@ -977,7 +1017,6 @@ String generalKeyboard(
 
                 if (touchHandled) {
                     wakeUpScreen();
-                    touchPoint.Clear();
                     redraw = true;
                 }
             }
@@ -1275,12 +1314,12 @@ String generalKeyboard(
 #if !defined(HAS_TOUCH)
             LongPress = true;
 #endif
-            if ((check(SelPress) || selection_made) && touchPoint.pressed == false) {
+            if ((check(SelPress) || selection_made) && !touchReleased) {
                 LongPress = false;
                 selection_made = true;
             } else {
                 int32_t rotarySteps = drainRotarySteps();
-                if (rotarySteps != 0 && touchPoint.pressed == false) {
+                if (rotarySteps != 0 && !touchReleased) {
                     check(NextPress);
                     check(PrevPress);
                     while (rotarySteps < 0) {

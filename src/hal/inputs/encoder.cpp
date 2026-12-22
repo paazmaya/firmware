@@ -57,7 +57,7 @@ void hal_encoder_poll(const DeviceEncoder &cfg) {
         posDifference = 0;
     }
 
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool sel = cfg.pin_sel >= 0 && digitalRead(cfg.pin_sel) == LOW;
     bool esc = cfg.pin_esc >= 0 && digitalRead(cfg.pin_esc) == LOW;
@@ -83,7 +83,7 @@ void hal_encoder_poll(const DeviceEncoder &cfg) {
         tm2 = millis();
     }
 
-    if (sel && millis() - tm2 > 200) {
+    if (sel && millis() - tm2 > BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS) {
         posDifference = 0;
         SelPress = true;
         tm = millis();

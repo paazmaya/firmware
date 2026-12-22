@@ -6,9 +6,11 @@
 #define SCREEN_OFF_DELAY 5000
 
 void fadeOutScreen(int startValue) {
-    for (int brightValue = startValue; brightValue >= 0; brightValue -= 1) {
+    // The input task drives this path on some boards. Keep the fade short enough
+    // that a tap cannot disappear behind nearly a second of brightness writes.
+    for (int brightValue = startValue; brightValue >= 0; brightValue -= 5) {
         setBrightness(max(brightValue, 0), false);
-        delay(5);
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
     turnOffDisplay();
 }

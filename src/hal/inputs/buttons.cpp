@@ -81,7 +81,7 @@ void hal_buttons_poll_2() {
     static bool btnPressed = false;
     if (hal2PendingNext || hal2PendingPrev || hal2PendingSel || hal2PendingEsc) btnPressed = true;
 
-    if (millis() - tm > 200 || LongPress) {
+    if (millis() - tm > BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS || LongPress) {
         if (btnPressed) {
             btnPressed = false;
             if (!wakeUpScreen()) AnyKeyPress = true;
@@ -190,7 +190,7 @@ void hal_buttons_poll_1(const DeviceButtons &cfg) {
 
 void hal_buttons_poll_3(const DeviceButtons &cfg) {
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool prev = pressed(cfg.btn1, cfg.activeHigh);
     bool next = pressed(cfg.btn2, cfg.activeHigh);
@@ -210,7 +210,7 @@ void hal_buttons_poll_3(const DeviceButtons &cfg) {
 
 void hal_buttons_poll_5(const DeviceButtons &cfg) {
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool prev = pressed(cfg.btn1, cfg.activeHigh);
     bool next = pressed(cfg.btn2, cfg.activeHigh);
@@ -242,7 +242,7 @@ void hal_buttons_poll_5(const DeviceButtons &cfg) {
 
 void hal_buttons_poll_6(const DeviceButtons &cfg, bool esc_on_combo_too) {
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool prev = pressed(cfg.btn1, cfg.activeHigh);
     bool next = pressed(cfg.btn2, cfg.activeHigh);

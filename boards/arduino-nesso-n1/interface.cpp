@@ -89,7 +89,7 @@ void InputHandler(void) {
     static bool btnBWaitingSecondClick = false;
     static bool btnBLongPressFired = false;
     static bool touchWasPressed = false;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_POLL_INTERVAL_MS && !LongPress) return;
     if (!trylockSysI2CBus()) return; // RFID driver mid-transaction - retry next tick
     M5.update();
     unlockSysI2CBus();
@@ -103,15 +103,14 @@ void InputHandler(void) {
 
     auto t = M5.Touch.getDetail();
     bool touchPressed = t.isPressed() || t.isHolding();
-    if (touchPressed && !touchWasPressed) {
+    if (touchPressed) {
         tm = millis();
+        if (!touchWasPressed && wakeUpScreen()) return;
         touchWasPressed = true;
-        if (wakeUpScreen()) return;
 
         touchPoint.x = t.x;
         touchPoint.y = t.y;
         touchPoint.pressed = true;
-        touchHeatMap(touchPoint);
         AnyKeyPress = true;
         return;
     }

@@ -222,7 +222,7 @@ void InputHandler(void) {
     tab5KbPoll();
 
     static long tm = millis();
-    if (millis() - tm > 200 || LongPress) {
+    if (millis() - tm > BRUCE_INPUT_POLL_INTERVAL_MS || LongPress) {
         M5.update();
         auto t = M5.Touch.getDetail();
         if (t.isPressed() || t.isHolding()) {
@@ -236,7 +236,6 @@ void InputHandler(void) {
             touchPoint.x = t.x;
             touchPoint.y = t.y;
             touchPoint.pressed = true;
-            touchHeatMap(touchPoint);
         } else touchPoint.pressed = false;
     }
 }

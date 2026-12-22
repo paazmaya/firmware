@@ -122,7 +122,7 @@ static void drawGradientButton(
 ** Function name: TouchFooter
 ** Description:   Draw touch screen footer
 ***************************************************************************************/
-void TouchFooter(uint16_t color) {
+void TouchFooter(uint16_t color, int pressedIndex) {
 #if defined(HAS_TOUCH)
     const int third = tftWidth / 3;
     const int gap = 2;
@@ -136,14 +136,16 @@ void TouchFooter(uint16_t color) {
         const int left = i == 0 ? BORDER_OFFSET_FROM_SCREEN_EDGE : i * third + gap;
         const int right = i == 2 ? tftWidth - BORDER_OFFSET_FROM_SCREEN_EDGE : (i + 1) * third - gap;
         String label = i == 0 ? "PREV" : (i == 1 ? "SEL" : "NEXT");
+        const bool pressed = i == pressedIndex;
+        const uint16_t fillColor = pressed ? bruceConfig.secColor : color;
         drawGradientButton(
             left,
             top,
             right - left,
             height,
-            blendColors(bruceConfig.bgColor, color, 15),
-            blendColors(bruceConfig.bgColor, color, 60),
-            color,
+            blendColors(bruceConfig.bgColor, fillColor, pressed ? 95 : 15),
+            blendColors(bruceConfig.bgColor, fillColor, pressed ? 175 : 60),
+            fillColor,
             FP + 4
         );
         tft.drawCentreString(label, (left + right) / 2, top + (height - (LH - 1) * FM) / 2, 1);
@@ -167,38 +169,43 @@ static inline bool inRect(int px, int py, int x, int y, int w, int h) {
 ** Description:   Close button in the top-right corner (a drawn X, not text). It fills the same rectangle
 **                that loopOptions() hit-tests as the close tap zone (CLOSE_BTN_* macros).
 ***************************************************************************************/
-static void drawCloseButton() {
+static void drawCloseButton(bool pressed = false) {
     const int w = CLOSE_BTN_W;
     const int h = CLOSE_BTN_H;
     // Flush with the main border
     const int x = CLOSE_BTN_X;
     const int y = CLOSE_BTN_Y;
 
-    tft.fillRoundRect(x, y, w, h, 5, bruceConfig.bgColor);
-    tft.drawRoundRect(x, y, w, h, 5, bruceConfig.priColor);
+    const uint16_t fill =
+        pressed ? blendColors(bruceConfig.bgColor, bruceConfig.secColor, 100) : bruceConfig.bgColor;
+    const uint16_t stroke = pressed ? bruceConfig.secColor : bruceConfig.priColor;
+    tft.fillRoundRect(x, y, w, h, 5, fill);
+    tft.drawRoundRect(x, y, w, h, 5, stroke);
 
     // X centred in the button
     const int cx = x + w / 2;
     const int cy = y + h / 2;
     const int r = max(3, h / 4);
     for (int o = 0; o < 2; o++) {
-        tft.drawLine(cx - r, cy - r + o, cx + r, cy + r + o, bruceConfig.priColor);
-        tft.drawLine(cx - r, cy + r + o, cx + r, cy - r + o, bruceConfig.priColor);
+        tft.drawLine(cx - r, cy - r + o, cx + r, cy + r + o, stroke);
+        tft.drawLine(cx - r, cy + r + o, cx + r, cy - r + o, stroke);
     }
 }
 
 // Page up/down buttons gradient fill like the sub menu items with a triangle and drawn faded when not usable.
-static void drawPageButton(int x, int y, int w, int h, bool up, bool enabled) {
+static void drawPageButton(
+    int x, int y, int w, int h, bool up, bool enabled, bool pressed = false
+) {
     const uint16_t pri = bruceConfig.priColor;
     const uint16_t bg = bruceConfig.bgColor;
 #if defined(E_PAPER_DISPLAY)
     const uint16_t color = pri;
 #else
-    const uint16_t color = enabled ? pri : blendColors(bg, pri, 60);
+    const uint16_t color = pressed ? bruceConfig.secColor : enabled ? pri : blendColors(bg, pri, 60);
 #endif
     // The up button gradient is reversed
-    const uint16_t dark = blendColors(bg, pri, enabled ? 15 : 5);
-    const uint16_t light = blendColors(bg, pri, enabled ? 60 : 20);
+    const uint16_t dark = blendColors(bg, pri, pressed ? 95 : enabled ? 15 : 5);
+    const uint16_t light = blendColors(bg, pri, pressed ? 175 : enabled ? 60 : 20);
     drawGradientButton(x, y, w, h, up ? light : dark, up ? dark : light, color, 5);
     const int cx = x + w / 2;
     const int cy = y + h / 2;
@@ -267,12 +274,12 @@ bool wakeUpScreen() {
         isScreenOff = false;
         dimmer = false;
         getBrightness();
-        vTaskDelay(pdMS_TO_TICKS(200));
+        vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_WAKE_DELAY_MS));
         return true;
     } else if (dimmer) {
         dimmer = false;
         getBrightness();
-        vTaskDelay(pdMS_TO_TICKS(200));
+        vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_WAKE_DELAY_MS));
         return true;
     }
     return false;
@@ -695,6 +702,7 @@ int loopOptions(
     bool letterShortcuts, uint16_t pageJumpSize, bool border, bool compact
 ) {
     if (options.empty()) return -1;
+    inputAdvanceUiGeneration();
     // Submenus and regular (non-compact) menus use the menu from drawSubmenu()
     // Compact menus and the main menu keep the plain drawOptions().
     const bool itemList = menuType == MENU_TYPE_SUBMENU || (menuType == MENU_TYPE_REGULAR && !compact);
@@ -778,8 +786,78 @@ int loopOptions(
         0; // timestamp when this menu was first rendered (per-invocation, not shared across nested menus)
 #if defined(HAS_TOUCH)
     bool showEscButton = useTapToSelect && menuType == MENU_TYPE_REGULAR;
-    // Submenu touch state - one "touch" = samples less than 250 ms apart.
-    uint32_t subLastTouchMs = 0;
+    int pressedTouchIndex = -1;
+    int pressedTouchControl = -1;
+    uint32_t pressedTouchUntilMs = 0;
+    auto touchControlAt = [&](int x, int y) -> int {
+        if ((itemList || showEscButton) &&
+            inRect(x, y, CLOSE_BTN_X, CLOSE_BTN_Y, CLOSE_BTN_W, CLOSE_BTN_H))
+            return 0;
+        if (s_pageUpVisible && inRect(x, y, s_pageUpX, s_pageUpY, s_pageUpW, s_pageUpH))
+            return 1;
+        if (s_pageDownVisible && inRect(x, y, s_pageDownX, s_pageDownY, s_pageDownW, s_pageDownH))
+            return 2;
+        if (y >= tftHeight) return 3 + min(2, max(0, x / (tftWidth / 3)));
+        if (menuType == MENU_TYPE_MAIN && mainMenuGridColumns > 1 && gridPageTapHandler) {
+            int ignored = index;
+            if (gridPageTapHandler(x, y, index, ignored)) return 6;
+        }
+        return -1;
+    };
+    auto drawTouchControl = [&](int control, bool pressed) {
+        if (control == 0) drawCloseButton(pressed);
+        else if (control == 1 && s_pageUpVisible) {
+            if (itemList)
+                drawPageButton(
+                    s_pageUpX, s_pageUpY, s_pageUpW, s_pageUpH, true, true, pressed
+                );
+            else {
+                tft.fillRect(
+                    s_pageUpX,
+                    s_pageUpY,
+                    s_pageUpW,
+                    s_pageUpH,
+                    pressed ? blendColors(bruceConfig.bgColor, bruceConfig.secColor, 100)
+                            : bruceConfig.bgColor
+                );
+                tft.setTextColor(pressed ? bruceConfig.bgColor : bruceConfig.priColor);
+                tft.drawCentreString(
+                    "-- Page Up --", s_pageUpX + s_pageUpW / 2, s_pageUpY + 4, 1
+                );
+            }
+        }
+        else if (control == 2 && s_pageDownVisible) {
+            if (itemList)
+                drawPageButton(
+                    s_pageDownX, s_pageDownY, s_pageDownW, s_pageDownH, false, true, pressed
+                );
+            else {
+                tft.fillRect(
+                    s_pageDownX,
+                    s_pageDownY,
+                    s_pageDownW,
+                    s_pageDownH,
+                    pressed ? blendColors(bruceConfig.bgColor, bruceConfig.secColor, 100)
+                            : bruceConfig.bgColor
+                );
+                tft.setTextColor(pressed ? bruceConfig.bgColor : bruceConfig.priColor);
+                tft.drawCentreString(
+                    "-- Page Down --", s_pageDownX + s_pageDownW / 2, s_pageDownY + 4, 1
+                );
+            }
+        }
+        else if (control >= 3 && control <= 5)
+            TouchFooter(bruceConfig.priColor, pressed ? control - 3 : -1);
+        else if (control == 6)
+            tft.drawRoundRect(
+                tftWidth - 8,
+                STATUS_BAR_HEIGHT,
+                7,
+                tftHeight - STATUS_BAR_HEIGHT,
+                3,
+                pressed ? bruceConfig.secColor : bruceConfig.bgColor
+            );
+    };
     int subPrevIndex = -1;         // selection at the last redraw (detects selection changes made by buttons)
     s_subScrollRow = -1;           // start with the view following the selection
     s_subHideSelection = itemList; // touch: nothing is selected until a button press moves the selection
@@ -857,94 +935,135 @@ int loopOptions(
         }
 
 #if defined(HAS_TOUCH)
-        if (itemList) {
-            if (touchPoint.pressed) {
-                const uint32_t now = millis();
-                const bool fresh = now - subLastTouchMs > 250; // only the first sample of a touch
-                subLastTouchMs = now;
-                const int tx = touchPoint.x, ty = touchPoint.y;
-                touchPoint.pressed = false; // consumed here, skip the generic handlers below
+        if (pressedTouchIndex >= 0 &&
+            static_cast<int32_t>(millis() - pressedTouchUntilMs) >= 0) {
+            options[pressedTouchIndex].pressed = false;
+            pressedTouchIndex = -1;
+            redraw = true;
+        }
+        if (pressedTouchControl >= 0 &&
+            static_cast<int32_t>(millis() - pressedTouchUntilMs) >= 0) {
+            drawTouchControl(pressedTouchControl, false);
+            pressedTouchControl = -1;
+        }
 
-                if (fresh) {
-                    if (inRect(tx, ty, CLOSE_BTN_X, CLOSE_BTN_Y, CLOSE_BTN_W, CLOSE_BTN_H)) {
-                        EscPress = true;
-                    } else if (
-                        s_pageUpVisible && inRect(tx, ty, s_pageUpX, s_pageUpY, s_pageUpW, s_pageUpH)
-                    ) {
-                        s_subScrollRow = s_subUpRow; // one page up
-                        redraw = true;
-                    } else if (
-                        s_pageDownVisible &&
-                        inRect(tx, ty, s_pageDownX, s_pageDownY, s_pageDownW, s_pageDownH)
-                    ) {
-                        s_subScrollRow = s_subDownRow; // one page down
-                        redraw = true;
-                    } else if (tx >= s_subCardX && tx < s_subCardX + s_subCardW) {
-                        for (int r = 0; r < s_subRows; r++) {
-                            const int idx = s_subFirst + r;
-                            if (idx >= static_cast<int>(options.size())) break;
-                            if (ty >= s_subRowY[r] && ty < s_subRowY[r] + s_subPitch) {
-                                if (options[idx].enabled) {
-                                    // A tap selects and activates in one step, through the same code as the
-                                    // SEL button below. SelPress is not used: the input task clears the
-                                    // button flags every cycle, so it could be gone before it is checked. No
-                                    // redraw first the action replaces the screen anyway.
-                                    index = idx;
-                                    tapActivate = true;
-                                }
-                                break;
-                            }
-                        }
+        BruceInputTouchEvent touchEvent;
+        if (inputConsumeTouch(touchEvent)) {
+            const int tx = touchEvent.x;
+            const int ty = touchEvent.y;
+            const bool release = touchEvent.phase == BruceTouchPhase::Release;
+            int hitIndex = -1;
+
+            if (itemList && tx >= s_subCardX && tx < s_subCardX + s_subCardW) {
+                for (int r = 0; r < s_subRows; r++) {
+                    const int idx = s_subFirst + r;
+                    if (idx >= static_cast<int>(options.size())) break;
+                    if (ty >= s_subRowY[r] && ty < s_subRowY[r] + s_subPitch) {
+                        if (options[idx].enabled) hitIndex = idx;
+                        break;
+                    }
+                }
+            } else if (useTapToSelect) {
+                for (size_t i = 0; i < options.size(); i++) {
+                    if (options[i].enabled && options[i].contain(tx, ty)) {
+                        hitIndex = static_cast<int>(i);
+                        break;
                     }
                 }
             }
-        }
-        // Tap the "[ x ]" close button to fire EscPress, same as the top-left zone used to.
-        if (showEscButton && touchPoint.pressed &&
-            inRect(touchPoint.x, touchPoint.y, CLOSE_BTN_X, CLOSE_BTN_Y, CLOSE_BTN_W, CLOSE_BTN_H)) {
-            EscPress = true;
-            touchPoint.pressed = false;
-        }
-        // Grid page-up/page-down tap zone (right edge strip) — needed because tap-to-select can
-        // only ever reach cells that are actually on screen, unlike Prev/Next which auto-scroll.
-        if (useTapToSelect && touchPoint.pressed && menuType == MENU_TYPE_MAIN && mainMenuGridColumns > 1 &&
-            gridPageTapHandler) {
-            int newIndex;
-            if (gridPageTapHandler(touchPoint.x, touchPoint.y, index, newIndex)) {
-                index = newIndex;
-                redraw = true;
-                touchPoint.pressed = false;
+
+            if (!release) {
+                const int control = touchControlAt(tx, ty);
+                if (touchEvent.phase == BruceTouchPhase::Move &&
+                    pressedTouchIndex < 0 && pressedTouchControl < 0) {
+                    vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_FEEDBACK_YIELD_MS));
+                    continue;
+                }
+                if (control >= 0) {
+                    if (pressedTouchIndex >= 0) {
+                        options[pressedTouchIndex].pressed = false;
+                        pressedTouchIndex = -1;
+                        redraw = true;
+                    }
+                    if (pressedTouchControl >= 0 && pressedTouchControl != control)
+                        drawTouchControl(pressedTouchControl, false);
+                    pressedTouchControl = control;
+                    pressedTouchUntilMs = millis() + inputValidityMs();
+                    drawTouchControl(control, true);
+                    vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_FEEDBACK_YIELD_MS));
+                    continue;
+                }
+                if (hitIndex >= 0) {
+                    if (pressedTouchControl >= 0) {
+                        drawTouchControl(pressedTouchControl, false);
+                        pressedTouchControl = -1;
+                    }
+                    if (pressedTouchIndex >= 0 && pressedTouchIndex != hitIndex) {
+                        options[pressedTouchIndex].pressed = false;
+                        redraw = true;
+                    }
+                    if (!options[hitIndex].pressed) {
+                        options[hitIndex].pressed = true;
+                        redraw = true;
+                    }
+                    pressedTouchIndex = hitIndex;
+                    pressedTouchUntilMs = millis() + inputValidityMs();
+                }
+                vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_FEEDBACK_YIELD_MS));
+                continue;
             }
-        }
-        if (touchPoint.pressed) {
-            if (s_pageUpVisible &&
-                inRect(touchPoint.x, touchPoint.y, s_pageUpX, s_pageUpY, s_pageUpW, s_pageUpH)) {
-                index = s_pageUpTargetIndex;
+
+            const bool validHitPress = hitIndex >= 0 && pressedTouchIndex == hitIndex;
+            const int releasedControl = touchControlAt(tx, ty);
+            const bool validControlPress =
+                releasedControl >= 0 && pressedTouchControl == releasedControl;
+            if (pressedTouchIndex >= 0) {
+                options[pressedTouchIndex].pressed = false;
+                pressedTouchIndex = -1;
                 redraw = true;
-                touchPoint.pressed = false;
+            }
+            if (pressedTouchControl >= 0) {
+                drawTouchControl(pressedTouchControl, false);
+                pressedTouchControl = -1;
+            }
+
+            if (validHitPress && itemList) {
+                index = hitIndex;
+                tapActivate = true;
             } else if (
-                s_pageDownVisible &&
-                inRect(touchPoint.x, touchPoint.y, s_pageDownX, s_pageDownY, s_pageDownW, s_pageDownH)
+                validControlPress && releasedControl == 0
             ) {
-                index = s_pageDownTargetIndex;
+                index = -1;
+                break;
+            } else if (validControlPress && releasedControl == 1) {
+                index = itemList ? s_subUpRow : s_pageUpTargetIndex;
+                if (itemList) s_subScrollRow = s_subUpRow;
                 redraw = true;
-                touchPoint.pressed = false;
-            }
-        }
-        // Tap-to-select: a tap on a different item just selects it (redraw); a second tap on the
-        // item that's already selected fires SelPress to execute it, same as the physical button.
-        if (useTapToSelect && touchPoint.pressed) {
-            for (size_t i = 0; i < options.size(); i++) {
-                if (options[i].enabled && options[i].contain(touchPoint.x, touchPoint.y)) {
-                    if (static_cast<int>(i) == index) SelPress = true;
-                    else {
-                        index = static_cast<int>(i);
-                        redraw = true;
-                    }
-                    break;
+            } else if (validControlPress && releasedControl == 2) {
+                index = itemList ? s_subDownRow : s_pageDownTargetIndex;
+                if (itemList) s_subScrollRow = s_subDownRow;
+                redraw = true;
+            } else if (
+                validControlPress && releasedControl == 6 && gridPageTapHandler
+            ) {
+                int newIndex;
+                if (gridPageTapHandler(tx, ty, index, newIndex)) {
+                    index = newIndex;
+                    redraw = true;
                 }
+            } else if (validHitPress && useTapToSelect) {
+                if (hitIndex == index) tapActivate = true;
+                else {
+                    index = hitIndex;
+                    redraw = true;
+                }
+            } else if (releasedControl >= 3 && !validControlPress) {
+                if (releasedControl == 3) check(PrevPress);
+                else if (releasedControl == 4) check(SelPress);
+                else check(NextPress);
+            } else if (releasedControl == 0) {
+                check(EscPress);
             }
-            touchPoint.pressed = false;
         }
 #endif
 
@@ -1146,12 +1265,14 @@ int loopOptions(
 
     RotaryNetSteps = 0; // reset rotary steps to avoid unexpected jumps in the next menu
 #if defined(HAS_TOUCH)
+    for (auto &option : options) option.pressed = false;
     s_pageUpVisible = false;
     s_pageDownVisible = false;
     s_subScrollRow = -1;
     s_subHideSelection = false;
 #endif
     touchZoneOutsideFooterEnabled = prevTouchZoneOutsideFooterEnabled;
+    inputAdvanceUiGeneration();
     return index;
 }
 
@@ -1342,8 +1463,10 @@ Opt_Coord drawOptions(
             if (i == last_index) {
                 tft.fillRoundRect(boxX + 2, cursorY + 2, boxW - 4, FM * LH + 2, 3, bruceConfig.bgColor);
             }
-            if (i == index) {
+            if (i == index || options[i].pressed) {
                 uint16_t highlightColor = options[i].hasColor ? options[i].color : bruceConfig.priColor;
+                if (options[i].pressed)
+                    highlightColor = blendColors(bruceConfig.bgColor, highlightColor, 115);
                 tft.fillRoundRect(boxX + 2, cursorY + 2, boxW - 4, FM * LH + 2, 3, highlightColor);
             }
 
@@ -1365,8 +1488,10 @@ Opt_Coord drawOptions(
             tft.setCursor(boxX + BORDER_OFFSET_FROM_SCREEN_EDGE, tft.getCursorY() + 4);
 
             // Draw text with appropriate colors for selection
-            if (i == index) {
+            if (i == index || options[i].pressed) {
                 uint16_t highlightColor = options[i].hasColor ? options[i].color : bruceConfig.priColor;
+                if (options[i].pressed && i != index)
+                    highlightColor = blendColors(bruceConfig.bgColor, highlightColor, 115);
                 tft.setTextColor(bgcolor, highlightColor);
             }
             tft.println(text.substring(0, (boxW - 10) / (LW * FM) - 1));
@@ -1564,13 +1689,20 @@ void drawSubmenu(int index, std::vector<Option> &options, const char *title, boo
         const int yNext = contentTop + ((row + 1) * (contentH + itemGap)) / visibleItems;
         const int h = yNext - y - itemGap;
         const int w = outerW - 2 * menuRowInset - arrowW - scrollSpace;
+        options[idx].x = x;
+        options[idx].y = y;
+        options[idx].w = w;
+        options[idx].h = h;
 
-        const uint16_t gradientStart =
-            enabled ? selected ? blendColors(background, primary, 150) : blendColors(background, primary, 15)
-                    : blendColors(background, TFT_DARKGREY, 30);
-        const uint16_t gradientEnd =
-            enabled ? selected ? blendColors(background, primary, 250) : blendColors(background, primary, 60)
-                    : blendColors(background, TFT_DARKGREY, 80);
+        const bool pressed = options[idx].pressed;
+        const uint16_t gradientStart = !enabled ? blendColors(background, TFT_DARKGREY, 30)
+                                       : selected ? blendColors(background, primary, 150)
+                                       : pressed ? blendColors(background, secondary, 95)
+                                                 : blendColors(background, primary, 15);
+        const uint16_t gradientEnd = !enabled ? blendColors(background, TFT_DARKGREY, 80)
+                                     : selected ? blendColors(background, primary, 250)
+                                     : pressed ? blendColors(background, secondary, 175)
+                                               : blendColors(background, primary, 60);
 
         // Two different things are shown on a row
         //  - The cursor ("selected" here): the item the user is moving with up/down/scroll: brighter
@@ -1639,10 +1771,11 @@ void drawSubmenu(int index, std::vector<Option> &options, const char *title, boo
 
 #if defined(E_PAPER_DISPLAY)
         // no filled highlight there, so the selected text cannot be drawn in the background colour
-        uint16_t textColor = !enabled ? TFT_DARKGREY : (selected ? accent : (marked ? secondary : accent));
+        uint16_t textColor =
+            !enabled ? TFT_DARKGREY : (selected ? accent : (marked ? secondary : accent));
 #else
         uint16_t textColor =
-            !enabled ? TFT_DARKGREY : (selected ? background : (marked ? secondary : accent));
+            !enabled ? TFT_DARKGREY : ((selected || pressed) ? background : (marked ? secondary : accent));
 #endif
         tft.setTextColor(textColor);
         tft.setTextDatum(ML_DATUM);

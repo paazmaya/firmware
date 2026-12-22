@@ -92,9 +92,8 @@ static bool setLoraGpsPower(bool on) {
 
 /*********************************************************************
 ** Touch (GT911)
-** RST goes through reset_cb instead of pin_rst: hal_touch_read() resets the
-** chip after every point with a raw pin_rst, which wedges the GT911 (see
-** boards/seeedstudio-reterminal-sticky).
+** RST goes through reset_cb so address-select synchronization is explicit.
+** Normal reads acknowledge the latch without resetting the controller.
 **********************************************************************/
 static void touchResetLine(bool level) { digitalWrite(pins->touchRst, level); }
 
@@ -259,24 +258,20 @@ bool isCharging() { return hal_gauge_is_charging(); }
 
 /*********************************************************************
 ** Function: InputHandler
-** GT911 touchscreen only. The GT911 keeps reporting the point while the
-** finger stays down, so a tap fires on the press edge; holding repeats
-** every 200 ms for LongPress users.
+** GT911 touchscreen only. Samples continue while the finger stays down so
+** the shared input layer can distinguish press, move, and release.
 **********************************************************************/
 void InputHandler(void) {
+    if (!touchReady) touchReady = hal_touch_recover(touchCfg());
     if (!touchReady) return;
     static bool fingerDown = false;
     static unsigned long lastSeen = 0;
-    static unsigned long touchTm = 0;
 
     BruceTouchPoint t;
     if (hal_touch_read(touchCfg(), t)) {
         lastSeen = millis();
-        if (!fingerDown || (LongPress && millis() - touchTm >= 200)) {
-            fingerDown = true;
-            touchTm = millis();
-            hal_touch_apply(t);
-        }
+        fingerDown = true;
+        hal_touch_apply(t);
     } else if (fingerDown && millis() - lastSeen > TOUCH_RELEASE_MS) {
         fingerDown = false;
     }

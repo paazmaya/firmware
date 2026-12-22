@@ -254,15 +254,19 @@ void _setBrightness(uint8_t brightval) {
 **********************************************************************/
 void InputHandler(void) {
     static unsigned long tm = 0;
-    if (millis() - tm > 200 || LongPress) {
+    static bool touchDown = false;
+    if (millis() - tm > BRUCE_INPUT_POLL_INTERVAL_MS || LongPress) {
         BruceTouchPoint t;
         if (hal_touch_read(touchCfg(), t)) {
             tm = millis();
             if (!hal_touch_apply(t)) return;
-            drv.setWaveform(0, 75);
-            drv.setWaveform(1, 0); // end waveform
-            drv.run();
-        }
+            if (!touchDown) {
+                drv.setWaveform(0, 75);
+                drv.setWaveform(1, 0); // end waveform
+                drv.run();
+            }
+            touchDown = true;
+        } else touchDown = false;
     }
     hal_buttons_poll_1(buttonsCfg());
 }

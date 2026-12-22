@@ -253,7 +253,7 @@ void InputHandler(void) {
     static unsigned long tm = 0;
     hal_buttons_poll_2();
 
-    if (millis() - tm > 200 || LongPress) {
+    if (millis() - tm > BRUCE_INPUT_POLL_INTERVAL_MS || LongPress) {
         BruceTouchPoint t;
         if (hal_touch_read(touchCfg(), t)) {
             tm = millis();

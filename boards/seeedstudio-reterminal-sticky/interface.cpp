@@ -63,12 +63,8 @@ static uint16_t touchNativeHeight = TFT_HEIGHT;
 
 static DeviceButtons buttonsCfg() { return DeviceButtons{BTN_PREV, BTN_NEXT, BTN_SEL_PWR}; }
 
-// RST goes through reset_cb instead of pin_rst on purpose: hal_touch_read_raw()
-// calls touch.reset() after every point it reads, and with a raw pin_rst SensorLib
-// pulses RST with INT floating. The GT911 then comes back unsynchronised and never
-// reports another touch (one tap works, then silence). With reset_cb the HAL keeps
-// SensorLib's rstPin at -1, so that per-read reset is a no-op, while the address-
-// select reset at init still drives RST through the callback.
+// RST goes through reset_cb because the address-select reset must pulse the
+// hardware separately from SensorLib. Reads do not reset the controller.
 static void touchResetLine(bool level) { digitalWrite(TOUCH_RST, level); }
 
 static DeviceTouch touchCfg() {
@@ -106,7 +102,8 @@ static uint16_t scaleTouchCoordinate(uint16_t value, uint16_t sourceMax, uint16_
 // non-square sensor. Scaling before mixing axes avoids that.
 static bool readTouchPoint(BruceTouchPoint &out) {
     BruceTouchPoint raw;
-    if (!hal_touch_read_raw(raw)) return false;
+    DeviceTouch cfg = touchCfg();
+    if (!hal_touch_read_raw(raw, &cfg)) return false;
 
     // The sensor is mounted portrait (480x800). Map the raw point into the portrait
     // frame (rotation 3) first, then into the other three rotations with the same
@@ -322,7 +319,6 @@ bool isCharging() {
 ** Prev/Next/Sel buttons (Prev+Next = Esc) plus the GT911 touchscreen.
 **********************************************************************/
 void InputHandler(void) {
-    static unsigned long touchTm = 0;
     static unsigned long retryTm = 0;
     static uint8_t retries = 0;
 
@@ -339,21 +335,15 @@ void InputHandler(void) {
         return;
     }
 
-    // The GT911 keeps reporting the point for as long as the finger stays down, so
-    // a plain time throttle turns one tap into two selections. Apply a touch on the
-    // press edge only; the finger counts as lifted once no point has been seen for
-    // TOUCH_RELEASE_MS (the controller reports every ~10ms while touched). Screens
-    // that want auto-repeat (LongPress) still get one point every 200ms.
+    // Feed the shared press/move/release layer for as long as the controller reports
+    // a finger. The no-point timeout tolerates an occasional missed sample.
     static bool fingerDown = false;
     static unsigned long lastSeen = 0;
     BruceTouchPoint t;
     if (readTouchPoint(t)) {
         lastSeen = millis();
-        if (!fingerDown || (LongPress && millis() - touchTm >= 200)) {
-            fingerDown = true;
-            touchTm = millis();
-            hal_touch_apply(t);
-        }
+        fingerDown = true;
+        hal_touch_apply(t);
     } else if (fingerDown && millis() - lastSeen > TOUCH_RELEASE_MS) {
         fingerDown = false;
     }

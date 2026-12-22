@@ -149,6 +149,7 @@ static DeviceTouch touchCfg() {
     else cfg.pin_rst = variant == TDECK_PRO_V11 ? TOUCH_RST_V11 : TOUCH_RST_V10;
     cfg.pin_irq = TOUCH_INT;
     cfg.i2c_bus = &Wire;
+    cfg.reset_after_read = true;
     return cfg;
 }
 
@@ -378,31 +379,29 @@ static bool handleSpecialKeys(uint8_t k, bool pressed) {
 
 /*********************************************************************
 ** Function: InputHandler
-** Touchscreen (press edge), BOOT = Next, and the keyboard: w/a/s/d move
+** Touchscreen press/move/release stream, BOOT = Next, and the keyboard: w/a/s/d move
 ** Up/Prev/Down/Next (with auto-repeat), Enter = Sel, Backspace = Esc;
 ** every typed key also goes out in KeyStroke.
 **********************************************************************/
 void InputHandler(void) {
     static bool fingerDown = false;
-    static unsigned long lastSeen = 0, touchTm = 0, bootTm = 0;
+    static unsigned long lastSeen = 0, bootTm = 0;
     static bool upHeld = false, downHeld = false, prevHeld = false, nextHeld = false;
     static unsigned long upRep = 0, downRep = 0, prevRep = 0, nextRep = 0;
 
+    if (!touchReady) touchReady = hal_touch_recover(touchCfg());
     if (touchReady) {
         BruceTouchPoint t;
         if (hal_touch_read(touchCfg(), t)) {
             lastSeen = millis();
-            if (!fingerDown || (LongPress && millis() - touchTm >= 200)) {
-                fingerDown = true;
-                touchTm = millis();
-                hal_touch_apply(t);
-            }
+            fingerDown = true;
+            hal_touch_apply(t);
         } else if (fingerDown && millis() - lastSeen > TOUCH_RELEASE_MS) {
             fingerDown = false;
         }
     }
 
-    if (digitalRead(0) == LOW && millis() - bootTm > 250) {
+    if (digitalRead(0) == LOW && millis() - bootTm > BRUCE_INPUT_BOOT_DEBOUNCE_MS) {
         bootTm = millis();
         if (!wakeUpScreen()) {
             AnyKeyPress = true;

@@ -188,7 +188,7 @@ void InputHandler(void) {
     hal_buttons_poll_2();
 
     static unsigned long tm = 0;
-    if (millis() - tm <= 200 && !LongPress) return;
+    if (millis() - tm <= BRUCE_INPUT_POLL_INTERVAL_MS && !LongPress) return;
 #ifdef HAS_TOUCH
     BruceTouchPoint t;
     if (hal_touch_read(touchCfg(), t)) {

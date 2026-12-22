@@ -92,20 +92,17 @@ void _setBrightness(uint8_t brightval) { M5.Display.setBrightness(brightval); }
 ** Function: InputHandler
 ** Handles the variables PrevPress, NextPress, SelPress, AnyKeyPress and EscPress
 **
-** One physical touch is one press. M5Unified reports a finger as pressed for as long as it
-** rests on the glass, and touchHeatMap() turns every reported sample into a fresh
-** Prev/Next/Sel press, so re-reporting a resting finger steps the menu once per sample.
-** A touch is reported when it lands; afterwards only
-**   - while the UI is timing a hold (LongPress), which needs the real-time state, or
-**   - when the finger drags (sliders follow it), and then without a zone press.
+** The shared input layer consumes the full press/move/release stream; this board
+** adapter only translates M5Unified coordinates and wake behavior.
 **********************************************************************/
-// M5Unified only starts tracking a moving finger beyond this distance from where it landed.
-static constexpr int16_t TOUCH_DRAG_PX = 8;
 
 void InputHandler(void) {
+    static unsigned long tm = 0;
+    if (millis() - tm < BRUCE_INPUT_POLL_INTERVAL_MS && !LongPress) return;
     if (!trylockSysI2CBus()) return; // RFID driver mid-transaction - retry next tick
     M5.update();
     unlockSysI2CBus();
+    tm = millis();
 
     auto t = M5.Touch.getDetail();
     const bool down = t.isPressed();
@@ -114,24 +111,14 @@ void InputHandler(void) {
     wasDown = down;
     if (!down) return;
 
-    static int16_t lastX = 0, lastY = 0; // last touch reported
-    bool drag = false;
-    if (!landed && !LongPress) {
-        if (abs(t.x - lastX) < TOUCH_DRAG_PX && abs(t.y - lastY) < TOUCH_DRAG_PX) return;
-        drag = true;
-    }
-    lastX = t.x;
-    lastY = t.y;
-
     // M5GFX reports touch coordinates in the current display rotation already.
-    if (!wakeUpScreen()) AnyKeyPress = true;
-    else return;
+    if (landed && wakeUpScreen()) return;
+    AnyKeyPress = true;
 
     // Touch point global variable
     touchPoint.x = t.x;
     touchPoint.y = t.y;
     touchPoint.pressed = true;
-    if (!drag) touchHeatMap(touchPoint);
 }
 
 /*********************************************************************

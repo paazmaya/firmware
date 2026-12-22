@@ -15,6 +15,7 @@
 #include "core/configPins.h"
 #include "core/serial_commands/cli.h"
 #include "core/startup_app.h"
+#include "core/input_events.h"
 #include <Arduino.h>
 #include <ESP32Time.h>
 #include <LittleFS.h>
@@ -86,6 +87,7 @@ struct Option {
     std::function<void()> operation;
     bool selected = false;
     bool enabled = true;
+    bool pressed = false;
     bool (*hover)(void *hoverPointer, bool shouldRender);
     void *hoverPointer;
     bool hovered; // return to the remote (webui or app) if it is hovered on the loopoptions
@@ -235,14 +237,30 @@ static inline int32_t drainRotarySteps() {
 
 extern TaskHandle_t xHandle;
 
-// Recursive mutex shared by the InputHandler task (writer) and its consumers (check(),
-// _getKeyPress()). The consumers wait on it instead of suspending the input task, so neither
-// side is ever frozen mid-update (or mid SPI transfer when the touchscreen shares the display bus).
+// Recursive mutex shared by the input event publisher and its consumers. It protects only
+// event-state publication; hardware polling and display/SPI work happen outside this lock.
 void inputLockInit();
 void inputLock();
 void inputUnlock();
 
 extern inline bool check(volatile bool &btn, bool resetButtonStatus = true) {
+    BruceInputAction action = BruceInputAction::None;
+    if (&btn == &NextPress) action = BruceInputAction::Next;
+    else if (&btn == &PrevPress) action = BruceInputAction::Prev;
+    else if (&btn == &UpPress) action = BruceInputAction::Up;
+    else if (&btn == &DownPress) action = BruceInputAction::Down;
+    else if (&btn == &SelPress) action = BruceInputAction::Select;
+    else if (&btn == &EscPress) action = BruceInputAction::Escape;
+    else if (&btn == &NextPagePress) action = BruceInputAction::NextPage;
+    else if (&btn == &PrevPagePress) action = BruceInputAction::PrevPage;
+    if (action != BruceInputAction::None) {
+        return inputConsumeAction(action, resetButtonStatus);
+    }
+    if (&btn == &AnyKeyPress) {
+        const bool pending = inputAnyPending();
+        if (pending && resetButtonStatus) inputClearEvents();
+        return pending;
+    }
     if (!btn) return false;
 #ifdef HAS_ENCODER
     // NextPress/PrevPress here are rotary-encoder-derived, not raw mechanical

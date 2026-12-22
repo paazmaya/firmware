@@ -272,7 +272,7 @@ void InputHandler(void) {
     bool arrow_dw = false;
     bool arrow_ry = false;
     bool arrow_le = false;
-    if (!UseTCA8418 && millis() - tm < 200 && !LongPress) return;
+    if (!UseTCA8418 && millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     if (digitalRead(0) == LOW) { // GPIO0 button, shoulder button
         tm = millis();

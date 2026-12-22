@@ -93,7 +93,7 @@ void _setBrightness(uint8_t brightval) {
 **********************************************************************/
 void InputHandler(void) {
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool upPressed = (axp192.GetBtnPress());
     bool selPressed = (digitalRead(SEL_BTN) == LOW);

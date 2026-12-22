@@ -183,7 +183,7 @@ void InputHandler(void) {
         keyValue = Wire1.read();
         delay(1);
     }
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_POLL_INTERVAL_MS && !LongPress) return;
 
     // 0 - UP
     // 1 - Down

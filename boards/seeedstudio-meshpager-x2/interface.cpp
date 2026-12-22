@@ -245,7 +245,7 @@ void InputHandler(void) {
     // Only touch the expander when it flags an input change
     if (expReady && digitalRead(EXP_INT) == LOW) expReadInputs();
 
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     const uint8_t keys = expReady ? (uint8_t)~expIn[0] : 0; // active LOW
     bool up = keys & (1U << EXP_BTN_UP);

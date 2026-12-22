@@ -212,7 +212,7 @@ static void hapticOffCb(TimerHandle_t timer) {
     }
 }
 
-static void triggerHaptic(uint16_t ms = 20) {
+static void triggerHaptic(uint16_t ms = BRUCE_INPUT_HAPTIC_PULSE_MS) {
     if (!ioe1Ready) return;
     if (!hapticOffTimer) {
         hapticOffTimer = xTimerCreate("HapticOff", pdMS_TO_TICKS(ms), pdFALSE, nullptr, hapticOffCb);
@@ -506,18 +506,20 @@ void InputHandler(void) {
     static unsigned long tm = 0;
     hal_buttons_poll_2();
 
-    if (touchReady && (millis() - tm > 200 || LongPress)) {
+    if (!touchReady) touchReady = hal_touch_recover(touchCfg());
+    if (touchReady && (millis() - tm > BRUCE_INPUT_POLL_INTERVAL_MS || LongPress)) {
         BruceTouchPoint raw;
         bool touched = false;
-        if (lockSysI2c(pdMS_TO_TICKS(20))) {
-            touched = hal_touch_read_raw(raw);
+        if (lockSysI2c(pdMS_TO_TICKS(BRUCE_INPUT_I2C_TIMEOUT_MS))) {
+            DeviceTouch cfg = touchCfg();
+            touched = hal_touch_read_raw(raw, &cfg);
             unlockSysI2c();
         }
         if (touched) {
             tm = millis();
             BruceTouchPoint mapped = mapRoundTouch(raw);
             if (!hal_touch_apply(mapped)) return;
-            triggerHaptic(20);
+            triggerHaptic(BRUCE_INPUT_HAPTIC_PULSE_MS);
         }
     }
 }

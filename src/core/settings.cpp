@@ -151,6 +151,9 @@ void setBrightnessMenu() {
     int trackW = contentWidth - 2 * paddingSide;
     int trackY = boxY + paddingTop + lineHeight + spacing;
 
+#if defined(HAS_TOUCH)
+    bool touchActive = false;
+#endif
     bool redraw = true;
     bool first_draw = true;
     while (1) {
@@ -192,10 +195,12 @@ void setBrightnessMenu() {
         }
 
 #if defined(HAS_TOUCH)
-        if (touchPoint.pressed) {
-            const int touchX = touchPoint.x;
-            const int touchY = touchPoint.y;
-            touchPoint.Clear();
+        BruceInputTouchEvent touchEvent;
+        if (inputConsumeTouch(touchEvent)) {
+            const int touchX = touchEvent.x;
+            const int touchY = touchEvent.y;
+            if (touchEvent.phase == BruceTouchPhase::Press) touchActive = true;
+            if (!touchActive) continue;
 
             const int touchPadding = 10;
             if (touchX >= boxX && touchX <= boxX + contentWidth && touchY >= trackY - touchPadding &&
@@ -212,6 +217,7 @@ void setBrightnessMenu() {
                     redraw = true;
                 }
             }
+            if (touchEvent.phase == BruceTouchPhase::Release) touchActive = false;
         }
 #endif
 

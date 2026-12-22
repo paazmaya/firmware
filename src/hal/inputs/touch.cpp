@@ -6,6 +6,40 @@
 #include "core/powerSave.h"
 #include "core/utils.h"
 
+namespace {
+
+BruceTouchHealth touchHealth;
+uint8_t touchInitAddress = 0x5D;
+bool touchInitSharedSpi = true;
+uint32_t lastRecoveryAttemptMs = 0;
+
+bool touchInitComplete(bool ready) {
+    touchHealth.recoveryPending = !ready;
+    return ready;
+}
+
+class TouchPollTimer {
+public:
+    explicit TouchPollTimer(uint32_t slowThresholdMs = BRUCE_INPUT_SLOW_POLL_MS)
+        : startedMs(millis()), slowThresholdMs(slowThresholdMs) {}
+    ~TouchPollTimer() {
+        const uint32_t elapsedMs = millis() - startedMs;
+        touchHealth.pollCount++;
+        touchHealth.lastPollMs = millis();
+        if (elapsedMs > touchHealth.maxPollMs) touchHealth.maxPollMs = elapsedMs;
+        if (elapsedMs > slowThresholdMs) {
+            touchHealth.slowPollCount++;
+            touchHealth.recoveryPending = true;
+        }
+    }
+
+private:
+    uint32_t startedMs;
+    uint32_t slowThresholdMs;
+};
+
+} // namespace
+
 // The touch controller's coordinate range is the physical panel, full stop
 // -- it has no notion of the footer bar main.cpp/settings.cpp carve out of
 // tftHeight for the nav-hint strip (HAS_TOUCH && !HAS_TOUCH_NO_BORDER).
@@ -126,28 +160,37 @@ static void touchResetPulse(const DeviceTouch &cfg) {
 #endif
 
 bool hal_touch_init(const DeviceTouch &cfg, uint8_t i2c_addr, bool xpt_shared_spi) {
+    touchInitAddress = i2c_addr;
+    touchInitSharedSpi = xpt_shared_spi;
+    touchHealth.recoveryPending = true;
+#if defined(TOUCH_CTRL_GT911) || defined(TOUCH_CTRL_CST8XX) || defined(TOUCH_CTRL_GT9895) ||                 \
+    defined(TOUCH_CTRL_HI8561)
+    touchLastRot = 0xFF;
+#endif
 #if defined(TOUCH_CTRL_XPT2046)
     (void)i2c_addr;
     // Shared with the display: reuse its SPI instance (both sides take the SPI transaction lock)
 #if !defined(TFT_PARALLEL_8_BIT) // parallel displays have no SPI instance to share
-    if (xpt_shared_spi) return touch.begin(&tft.getSPIinstance());
+    if (xpt_shared_spi) return touchInitComplete(touch.begin(&tft.getSPIinstance()));
 #else
     (void)xpt_shared_spi;
 #endif
-    if (cfg.spi_bus) return touch.begin(static_cast<SPIClass *>(cfg.spi_bus));
-    return touch.begin(); // bit-banged on its own pins
+    if (cfg.spi_bus)
+        return touchInitComplete(touch.begin(static_cast<SPIClass *>(cfg.spi_bus)));
+    return touchInitComplete(touch.begin()); // bit-banged on its own pins
 #elif defined(TOUCH_CTRL_GT911)
     (void)xpt_shared_spi;
     if (cfg.pin_sda >= 0 && cfg.pin_scl >= 0) wireFor(cfg).begin(cfg.pin_sda, cfg.pin_scl);
+    wireFor(cfg).setTimeOut(BRUCE_INPUT_I2C_TIMEOUT_MS);
     if (cfg.gt911_int_sync) {
-        if (!gt911ResetAndSync(cfg, i2c_addr)) return false;
+        if (!gt911ResetAndSync(cfg, i2c_addr)) return touchInitComplete(false);
 
         // Preserve the synchronized state while SensorLib probes and reads the native resolution.
         // 在 SensorLib 探测芯片并读取原生分辨率期间保持已同步状态。
         touch.setPins(-1, -1);
         const bool ready = touch.begin(wireFor(cfg), i2c_addr);
         touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
-        return ready;
+        return touchInitComplete(ready);
     }
     // Not the int-sync path (no address-select dance needed): a reset_cb
     // still needs its own pulse here since SensorLib's begin() only knows
@@ -159,18 +202,21 @@ bool hal_touch_init(const DeviceTouch &cfg, uint8_t i2c_addr, bool xpt_shared_sp
         delay(50);
     }
     touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
-    return touch.begin(wireFor(cfg), i2c_addr);
+    return touchInitComplete(touch.begin(wireFor(cfg), i2c_addr));
 #elif defined(TOUCH_CTRL_CST8XX)
     (void)xpt_shared_spi;
     if (cfg.pin_sda >= 0 && cfg.pin_scl >= 0) wireFor(cfg).begin(cfg.pin_sda, cfg.pin_scl);
+    wireFor(cfg).setTimeOut(BRUCE_INPUT_I2C_TIMEOUT_MS);
     touchResetPulse(cfg);
     touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
     if (cfg.cst8xx_model >= 0) touch.setTouchDrvModel(static_cast<TouchDrvType>(cfg.cst8xx_model));
-    if (touch.begin(wireFor(cfg), i2c_addr, cfg.pin_sda, cfg.pin_scl)) return true;
-    return touch.begin(wireFor(cfg), CST816_SLAVE_ADDRESS, cfg.pin_sda, cfg.pin_scl);
+    if (touch.begin(wireFor(cfg), i2c_addr, cfg.pin_sda, cfg.pin_scl))
+        return touchInitComplete(true);
+    return touchInitComplete(touch.begin(wireFor(cfg), CST816_SLAVE_ADDRESS, cfg.pin_sda, cfg.pin_scl));
 #elif defined(TOUCH_CTRL_FT6X36)
     (void)xpt_shared_spi;
     if (cfg.pin_sda >= 0 && cfg.pin_scl >= 0) wireFor(cfg).begin(cfg.pin_sda, cfg.pin_scl);
+    wireFor(cfg).setTimeOut(BRUCE_INPUT_I2C_TIMEOUT_MS);
     touchResetPulse(cfg);
     touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
     // Most FT6X36-family boards answer on SensorLib's own default (0x38);
@@ -179,39 +225,49 @@ bool hal_touch_init(const DeviceTouch &cfg, uint8_t i2c_addr, bool xpt_shared_sp
     // family default so existing boards that never override it keep working.
     if (!touch.begin(wireFor(cfg), i2c_addr, cfg.pin_sda, cfg.pin_scl) &&
         !touch.begin(wireFor(cfg), FT6X36_SLAVE_ADDRESS, cfg.pin_sda, cfg.pin_scl))
-        return false;
+        return touchInitComplete(false);
     Serial.printf("[FT6X36] model: %s\n", touch.getModelName());
     // hal_touch_read() polls (no IRQ line wired into the read path) -- every
     // SensorLib example for this chip calls this right after begin() for
     // that reason.
     touch.interruptPolling();
-    return true;
+    return touchInitComplete(true);
 #elif defined(TOUCH_CTRL_GT9895)
     (void)xpt_shared_spi;
     if (cfg.pin_sda >= 0 && cfg.pin_scl >= 0) wireFor(cfg).begin(cfg.pin_sda, cfg.pin_scl);
+    wireFor(cfg).setTimeOut(BRUCE_INPUT_I2C_TIMEOUT_MS);
     touchResetPulse(cfg);
     touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
-    if (!touch.begin(wireFor(cfg), i2c_addr, cfg.pin_sda, cfg.pin_scl)) return false;
+    if (!touch.begin(wireFor(cfg), i2c_addr, cfg.pin_sda, cfg.pin_scl))
+        return touchInitComplete(false);
     // Chip doesn't report its own native resolution -- only scale if the
     // board supplied one (see DeviceTouch.raw_width/raw_height).
     if (cfg.raw_width != 0 && cfg.raw_height != 0) touch.setResolution(cfg.raw_width, cfg.raw_height);
-    return true;
+    return touchInitComplete(true);
 #elif defined(TOUCH_CTRL_HI8561)
     (void)xpt_shared_spi;
     (void)i2c_addr; // fixed HI8561_SLAVE_ADDRESS, like FT6X36's fixed address
     if (cfg.pin_sda >= 0 && cfg.pin_scl >= 0) wireFor(cfg).begin(cfg.pin_sda, cfg.pin_scl);
+    wireFor(cfg).setTimeOut(BRUCE_INPUT_I2C_TIMEOUT_MS);
     touchResetPulse(cfg);
     touch.setPins(cfg.reset_cb ? -1 : cfg.pin_rst, cfg.pin_irq);
-    return touch.begin(wireFor(cfg), HI8561_SLAVE_ADDRESS, cfg.pin_sda, cfg.pin_scl);
+    return touchInitComplete(
+        touch.begin(wireFor(cfg), HI8561_SLAVE_ADDRESS, cfg.pin_sda, cfg.pin_scl)
+    );
 #else
     (void)cfg;
     (void)i2c_addr;
     (void)xpt_shared_spi;
-    return false;
+    return touchInitComplete(false);
 #endif
 }
 
 bool hal_touch_read(const DeviceTouch &cfg, BruceTouchPoint &out) {
+    if (touchHealth.recoveryPending && !hal_touch_recover(cfg)) return false;
+    out.pressed = false;
+    TouchPollTimer pollTimer(
+        cfg.reset_after_read ? BRUCE_INPUT_RESET_SLOW_POLL_MS : BRUCE_INPUT_SLOW_POLL_MS
+    );
 #if defined(TOUCH_CTRL_XPT2046) || defined(TOUCH_CTRL_GT911) || defined(TOUCH_CTRL_CST8XX) ||                \
     defined(TOUCH_CTRL_FT6X36) || defined(TOUCH_CTRL_GT9895) || defined(TOUCH_CTRL_HI8561)
     uint8_t r = bruceConfigPins.rotation & 0x03;
@@ -269,7 +325,7 @@ bool hal_touch_read(const DeviceTouch &cfg, BruceTouchPoint &out) {
     out.x = x;
     out.y = y;
     out.pressed = true;
-    touch.reset();
+    if (cfg.reset_after_read) touch.reset();
     return true;
 #else
     (void)cfg;
@@ -278,7 +334,10 @@ bool hal_touch_read(const DeviceTouch &cfg, BruceTouchPoint &out) {
 #endif
 }
 
-bool hal_touch_read_raw(BruceTouchPoint &out) {
+bool hal_touch_read_raw(BruceTouchPoint &out, const DeviceTouch *cfg) {
+    if (cfg && touchHealth.recoveryPending && !hal_touch_recover(*cfg)) return false;
+    out.pressed = false;
+    TouchPollTimer pollTimer;
 #if defined(TOUCH_CTRL_XPT2046)
     if (!touch.touched()) return false;
     auto p = touch.getPointScaled();
@@ -293,7 +352,6 @@ bool hal_touch_read_raw(BruceTouchPoint &out) {
     out.x = x;
     out.y = y;
     out.pressed = true;
-    touch.reset();
     return true;
 #else
     (void)out;
@@ -325,7 +383,6 @@ bool hal_touch_apply(const BruceTouchPoint &t, bool wakeUp) {
     touchPoint.x = t.x;
     touchPoint.y = t.y;
     touchPoint.pressed = true;
-    touchHeatMap(touchPoint);
     return true;
 }
 
@@ -354,3 +411,27 @@ void hal_touch_set_threshold(uint8_t value) {
     (void)value;
 #endif
 }
+
+bool hal_touch_recover(const DeviceTouch &cfg) {
+    const uint32_t nowMs = millis();
+    if (!touchHealth.recoveryPending) return true;
+    if (lastRecoveryAttemptMs != 0 &&
+        nowMs - lastRecoveryAttemptMs < BRUCE_INPUT_RECOVERY_BACKOFF_MS)
+        return false;
+    lastRecoveryAttemptMs = nowMs;
+
+    if (hal_touch_init(cfg, touchInitAddress, touchInitSharedSpi)) {
+        touchHealth.recoveryPending = false;
+        touchHealth.recoveryCount++;
+        Serial.println("[Touch] controller recovered");
+        return true;
+    }
+
+    touchHealth.recoveryFailureCount++;
+    Serial.println("[Touch] controller recovery failed");
+    return false;
+}
+
+const BruceTouchHealth &hal_touch_health() { return touchHealth; }
+
+void hal_touch_request_recovery() { touchHealth.recoveryPending = true; }

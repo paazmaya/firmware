@@ -82,34 +82,14 @@ volatile int32_t RotaryNetSteps = 0;
 
 TaskHandle_t xHandle;
 void __attribute__((weak)) taskInputHandler(void *parameter) {
-    auto timer = millis();
     while (true) {
         checkPowerSaveTime();
-        // Sometimes this task run 2 or more times before looptask,
-        // and navigation gets stuck, the idea here is run the input detection
-        // if AnyKeyPress is false, or rerun if it was not renewed within 75ms (arbitrary)
-        // because AnyKeyPress will be true if didn´t passed through a check(bool var)
-        if (!AnyKeyPress || millis() - timer > 75) {
-            // Held across the whole update so consumers never observe a half-written state
-            inputLock();
-            NextPress = false;
-            PrevPress = false;
-            UpPress = false;
-            DownPress = false;
-            SelPress = false;
-            EscPress = false;
-            AnyKeyPress = false;
-            SerialCmdPress = false;
-            NextPagePress = false;
-            PrevPagePress = false;
-            touchPoint.pressed = false;
-            touchPoint.Clear();
-            checkAndRecoverSysI2CBus();
-            InputHandler();
-            inputUnlock();
-            timer = millis();
-        }
-        vTaskDelay(pdMS_TO_TICKS(10));
+        const uint32_t pollStartedMs = millis();
+        inputPollBegin();
+        checkAndRecoverSysI2CBus();
+        InputHandler();
+        inputPollEnd(pollStartedMs);
+        vTaskDelay(pdMS_TO_TICKS(BRUCE_INPUT_TASK_INTERVAL_MS));
     }
 }
 // Public Globals Variables

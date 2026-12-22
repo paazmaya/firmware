@@ -72,7 +72,7 @@ void _setBrightness(uint8_t brightval) { M5.Display.setBrightness(brightval); }
 **********************************************************************/
 void InputHandler(void) {
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_POLL_INTERVAL_MS && !LongPress) return;
     if (!trylockSysI2CBus()) return; // RFID driver mid-transaction - retry next tick
     M5.update();
     unlockSysI2CBus();
@@ -101,7 +101,6 @@ void InputHandler(void) {
         touchPoint.x = t.x;
         touchPoint.y = t.y;
         touchPoint.pressed = true;
-        touchHeatMap(touchPoint);
     }
 }
 

@@ -246,6 +246,15 @@ Also, [read our FAQ](https://wiki.bruce.computer/faq/)
 - [x] Restart
 </details>
 
+## Input diagnostics
+
+Touch controls use a short press/release transaction: the touched row or control is highlighted while
+pressed, and an old event expires instead of being applied to a later screen. The serial CLI command
+`input` reports queue counters, input heartbeat/poll time, and touch-controller recovery status;
+`input recover` requests a local reinitialization where the board uses the shared touch HAL.
+Recovery is limited to the affected input controller or bus; the firmware does not reboot the device
+automatically when touch stops responding.
+
 ## Specific functions per Device, the ones not mentioned here are available to all.
 
 | Device                                                                                                                                                                                      | CC1101 | NRF24 | FM Radio |        PN532         | Mic  | BadUSB | RGB Led | Speaker | Fuel Gauge | LITE_VERSION |

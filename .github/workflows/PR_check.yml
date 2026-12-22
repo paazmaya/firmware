@@ -26,6 +26,16 @@ on:
   workflow_dispatch:
 
 jobs:
+  input_event_tests:
+    name: Native input event tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Isrc test/native/input_events_test.cpp -o /tmp/input_events_test
+          /tmp/input_events_test
+
   compile_sketch:
     name: Build ${{ matrix.board.name }}
     if: ${{ !github.event.pull_request.draft }}

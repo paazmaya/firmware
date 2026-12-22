@@ -6,6 +6,7 @@
 #include "core/wifi/webInterface.h"
 #include "core/wifi/wifi_common.h" //to return MAC addr
 #include "hal/power/gauge.h"
+#include "hal/inputs/touch.h"
 #include "modules/badusb_ble/ducky_typer.h"
 #include <globals.h>
 
@@ -208,6 +209,7 @@ uint32_t helpCallback(cmd *c) {
     serialDevice->println("\nPower Management:");
     serialDevice->println("  battery, bat              - Show battery percentage and charging state.");
     serialDevice->println("  power <off/reboot/sleep>  - General power management.");
+    serialDevice->println("  input [recover]           - Show input status or reset the touch controller.");
 
     serialDevice->println("\nGPIO Commands:");
     serialDevice->println("  gpio mode <pin number> <0/1>  - Set GPIO pins mode (0=input, 1=output).");
@@ -239,6 +241,43 @@ void optionsList() {
         Serial.println(txt);
         i++;
     }
+}
+
+uint32_t inputStatusCallback(cmd *c) {
+    Command cmd(c);
+    const String action = cmd.getArgument("action").getValue();
+    if (action.equalsIgnoreCase("recover")) {
+        hal_touch_request_recovery();
+        serialDevice->println("[INPUT] touch recovery requested");
+    }
+    const BruceInputCounters &input = inputCounters();
+    const BruceTouchHealth &touch = hal_touch_health();
+    const uint32_t heartbeatMs = inputLastHeartbeatMs();
+    serialDevice->printf(
+        "[INPUT] heartbeat=%lums poll=%lums max-touch=%lums pending=%u generation=%lu\n",
+        heartbeatMs == 0 ? 0UL : millis() - heartbeatMs,
+        inputLastPollDurationMs(),
+        touch.maxPollMs,
+        static_cast<unsigned int>(inputPendingCount()),
+        static_cast<unsigned long>(inputUiGeneration())
+    );
+    serialDevice->printf(
+        "[INPUT] produced=%lu consumed=%lu expired=%lu coalesced=%lu dropped=%lu\n",
+        static_cast<unsigned long>(input.produced),
+        static_cast<unsigned long>(input.consumed),
+        static_cast<unsigned long>(input.expired),
+        static_cast<unsigned long>(input.coalesced),
+        static_cast<unsigned long>(input.dropped)
+    );
+    serialDevice->printf(
+        "[TOUCH] polls=%lu slow=%lu recovery=%lu recovery-failed=%lu pending=%u\n",
+        static_cast<unsigned long>(touch.pollCount),
+        static_cast<unsigned long>(touch.slowPollCount),
+        static_cast<unsigned long>(touch.recoveryCount),
+        static_cast<unsigned long>(touch.recoveryFailureCount),
+        touch.recoveryPending ? 1U : 0U
+    );
+    return true;
 }
 
 uint32_t navCallback(cmd *c) {
@@ -442,6 +481,8 @@ void createUtilCommands(SimpleCLI *cli) {
     cli->addCommand("free", freeCallback);
     cli->addCommand("info,!,device_info", infoCallback);
     cli->addCommand("help,?,halp", helpCallback);
+    Command input = cli->addCommand("input,input_status", inputStatusCallback);
+    input.addPosArg("action", "status");
     cli->addCommand("optionsJSON", optionsJsonCallback);
     Command display = cli->addCommand("display", displayCallback);
     display.addPosArg("option", "dump");

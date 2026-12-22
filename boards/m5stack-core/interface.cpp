@@ -74,7 +74,7 @@ void InputHandler(void) {
         unlockSysI2CBus();
     }
     static unsigned long tm = 0;
-    if (millis() - tm < 200 && !LongPress) return;
+    if (millis() - tm < BRUCE_INPUT_HOLD_REPEAT_INTERVAL_MS && !LongPress) return;
 
     bool aPressed = (M5.BtnA.isPressed());
     bool bPressed = (M5.BtnB.isPressed());
