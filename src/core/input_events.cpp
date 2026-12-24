@@ -239,6 +239,8 @@ bool BruceInputEventStore::isRepeatNavigation(BruceInputAction action) {
 void inputPollBegin() {
     inputLock();
     const uint32_t nowMs = millis();
+    if (AnyKeyPress && !eventStore.hasPending(nowMs, currentUiGeneration))
+        eventStore.publishAction(BruceInputAction::Any, nowMs, currentUiGeneration);
     if (SerialCmdPress) {
         serialEventPending = true;
         for (uint8_t raw = static_cast<uint8_t>(BruceInputAction::Next);
@@ -315,7 +317,8 @@ bool inputConsumeTouch(BruceInputTouchEvent &touch) {
 
 bool inputAnyPending() {
     inputLock();
-    const bool pending = eventStore.hasPending(millis(), currentUiGeneration);
+    const bool pending =
+        AnyKeyPress || eventStore.hasPending(millis(), currentUiGeneration);
     inputUnlock();
     return pending;
 }

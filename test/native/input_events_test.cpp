@@ -26,6 +26,14 @@ static void testRetainedEvent() {
     assert(store.counters().consumed == 1);
 }
 
+static void testRetainedAnyWakeEvent() {
+    BruceInputEventStore store;
+    assert(store.publishAction(BruceInputAction::Any, 100, 3));
+    assert(store.hasPending(150, 3));
+    assert(store.consumeAction(BruceInputAction::Any, 150, 3));
+    assert(!store.hasPending(150, 3));
+}
+
 static void testActionExpiryAndGeneration() {
     BruceInputEventStore store(100);
     assert(store.publishAction(BruceInputAction::Escape, 10, 1));
@@ -85,6 +93,7 @@ static void testQueueOverflowIsVisible() {
 
 int main() {
     testRetainedEvent();
+    testRetainedAnyWakeEvent();
     testActionExpiryAndGeneration();
     testNavigationCoalescing();
     testTouchTransactionOrder();
